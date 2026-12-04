@@ -1,4 +1,6 @@
-/* Map the DSH editor and native controls to the corresponding Antigravity footer. */
+/* DSH editor and footer adaptation of Obsidian Prism, modified 2026-12-04. See NOTICE. */
+[data-prism-composer-moving] {transform-origin:50% 0;}
+html[data-prism-motion="true"]:not([data-prism-theme=host]) [data-content-phase=hero] .prism-composer {will-change:transform;}
 html[data-ag-cs-style][data-ag-cs-composer="on"] [data-composer-card].prism-composer {
   --prism-footer-height:30px;
   [data-input-scroll] { margin:0; }

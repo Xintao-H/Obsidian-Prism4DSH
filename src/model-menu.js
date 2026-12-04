@@ -1,5 +1,5 @@
 // DSH model-directory binding for Obsidian Prism's model glyphs, starfield and cut crystal.
-// Adapted 2026-11-25. The picker lists the models returned by the active DSH provider.
+// Modified 2026-12-04. The picker lists the models returned by the active DSH provider.
 function usePrismDirectory(directory) {
   const read = React.useCallback(() => directory.store.getSnapshot(), [directory]);
   const subscribe = React.useCallback(fn => directory.store.subscribe(fn), [directory]);
@@ -220,6 +220,98 @@ function PrismReasoningRow({model, route, locked, pending, onSelect, preview}) {
       h('div',{className:'ces-inline',ref:host},fixed && h('div',{className:'ag-cs-orch-track',role:'status','aria-label':'Orchestrator '+(levels[0]?.label || 'Auto')}))));
 }
 
+function movePetsBesidePrismMenu(stage,rig,box) {
+  const rim=stage.getBoundingClientRect();
+  const occupied=[],crossing=[];
+  const lands=[];
+  for (const el of stage.querySelectorAll('[data-mascot-id],[data-mini-crab]')) {
+    const rect=el.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    if (rect.left<box.right && rect.right>box.left && rect.top<box.bottom && rect.bottom>box.top &&
+        !el.matches('[data-dragging="1"],[data-prism-in-flight]')) {
+      crossing.push({el,rect});
+    } else occupied.push([rect.left,rect.right]);
+  }
+  // Reserve the nearest clear stretch on the input rim, including room for pets already standing there.
+  const lanes=[[rim.left+8,Math.min(rim.right-8,box.left-12)],[Math.max(rim.left+8,box.right+12),rim.right-8]];
+  for (const {el,rect} of crossing.sort((a,b)=>a.rect.left-b.rect.left)) {
+    let best,score=Infinity;
+    for (const [start,end] of lanes) {
+      const last=end-rect.width;
+      if (last<start) continue;
+      for (const x of [start,last,...occupied.flatMap(([l,r])=>[l-rect.width-3,r+3])]) {
+        if (x<start || x>last) continue;
+        const overlap=occupied.reduce((sum,[l,r])=>sum+Math.max(0,Math.min(r,x+rect.width+3)-Math.max(l,x-3)),0);
+        const cost=overlap*1000+Math.abs(x-rect.left);
+        if (cost<score) {best=x;score=cost;}
+      }
+    }
+    if (best===undefined) continue;
+    occupied.push([best,best+rect.width]);
+    lands.push({el,rect,id:el.dataset.mascotId || el.dataset.miniCrab,center:best+rect.width/2-rim.left});
+  }
+  if (!lands.length) return;
+  for (const {el} of lands) el.setAttribute('data-prism-menu-landing','');
+  rig.landBesideModelMenu(lands);
+  // Read the rig's updated positions in one layout pass, before changing any pet's styles.
+  const flights=lands.map(({el,rect,id})=>({
+    el,id,from:rect,to:el.getBoundingClientRect(),pixelWidth:el.offsetWidth,pixelHeight:el.offsetHeight
+  })).filter(({from,to})=>Math.abs(from.left-to.left)>=1);
+  for (const {el} of lands) el.removeAttribute('data-prism-menu-landing');
+  if (flights.length && prefs.motion && !prefersReducedMotion()) animatePrismPetHops(stage,flights);
+}
+
+function springPrismModelMenu(menu) {
+  if (!prefs.motion || prefersReducedMotion()) return;
+  return menu.animate([
+    {offset:0,   translate:'0 5px',    opacity:.72,easing:'cubic-bezier(.20,.65,.37,1)'},
+    {offset:.51, translate:'0 -1.4px', opacity:1,easing:'ease-in-out'},
+    {offset:.79, translate:'0 .25px',  opacity:1,easing:'ease-out'},
+    {offset:1,   translate:'0 0',      opacity:1}
+  ],{id:'prism-model-entrance',duration:240});
+}
+
+function placePrismModelMenu(menu,trigger) {
+  const card=trigger.closest('[data-composer-card]');
+  let watch,entrance,area='';
+  menu.setAttribute('data-prism-model-popup','');
+  function position(top) {
+    const bottom=top-8;
+    menu.style.setProperty('--prism-menu-room',bottom+'px');
+    const rect=menu.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    // Mascots avoid the resting card, independent of its short vertical spring.
+    const box=new DOMRect(rect.left,bottom-rect.height,rect.width,rect.height);
+    const margins=[-box.top,box.right-window.innerWidth,box.bottom-window.innerHeight,-box.left].map(v=>v+'px').join(' ');
+    if (area===margins) return;
+    const opening=!area;
+    area=margins;
+    watch?.disconnect();
+    const stage=card?.querySelector('.prism-companions'),rig=prismMascotRigs.get(stage);
+    if (opening) entrance=springPrismModelMenu(menu);
+    if (!rig) return;
+    movePetsBesidePrismMenu(stage,rig,box);
+    // Only react when a wandering pet actually enters the open card.
+    watch=new IntersectionObserver(entries=>{
+      if (entries.some(e=>e.isIntersecting)) movePetsBesidePrismMenu(stage,rig,box);
+    },{rootMargin:margins});
+    for (const el of stage.querySelectorAll('[data-mascot-id],[data-mini-crab]')) watch.observe(el);
+  }
+  const measure=()=>position(trigger.getBoundingClientRect().top);
+  const resize=new ResizeObserver(measure);
+  resize.observe(trigger);
+  resize.observe(menu);
+  if (card) resize.observe(card);
+  window.addEventListener('resize',measure);
+  measure();
+  return ()=>{
+    resize.disconnect();watch?.disconnect();entrance?.cancel();
+    window.removeEventListener('resize',measure);
+    menu.removeAttribute('data-prism-model-popup');
+    menu.style.removeProperty('--prism-menu-room');
+  };
+}
+
 // DSH opens the native model-list pane directly before a first route has been selected.
 // That pane has no model.options slot; use the popup owned by this composer's trigger.
 function PrismNativeModelPane({root,directory,locked,readCommandPopup}) {
@@ -228,9 +320,15 @@ function PrismNativeModelPane({root,directory,locked,readCommandPopup}) {
   React.useLayoutEffect(()=>{
     const slot=root.querySelector('[data-slot="conversation.input.model"]');
     if (!slot) return;
+    let positioned,unplace;
     function sync() {
       const trigger=slot.querySelector('button[aria-controls]');
       const popup=trigger && document.getElementById(trigger.getAttribute('aria-controls'));
+      if (positioned!==popup) {
+        unplace?.();
+        positioned=popup;
+        unplace=popup ? placePrismModelMenu(popup,trigger) : null;
+      }
       setPane(previous=>popup?.getAttribute('role')==='group'
         ? previous?.popup===popup ? previous : {popup,trigger}
         : null);
@@ -238,7 +336,7 @@ function PrismNativeModelPane({root,directory,locked,readCommandPopup}) {
     const observer=new MutationObserver(sync);
     observer.observe(slot,{subtree:true,attributes:true,attributeFilter:['aria-controls','aria-expanded'],childList:true});
     sync();
-    return ()=>observer.disconnect();
+    return ()=>{observer.disconnect();unplace?.();};
   },[root]);
   if (!pane) return null;
   const dismiss=()=>{if (pane.trigger.getAttribute('aria-expanded')==='true') pane.trigger.click();pane.trigger.focus();};
@@ -260,23 +358,15 @@ function PrismEffort({directory, available, locked, dismiss, reportFailure, nati
   const targetRoute = selected ? route : target && {provider:target.group.id,model:current.id,reasoningEffort:prismSavedEffort(target.group.id,current)};
   const pendingHere = !!targetRoute && data.pending?.provider===targetRoute.provider && data.pending.model===targetRoute.model;
   const flat = available && rows.length>0;
-  const showSlider = !!current && flat && prefs.slider && (modelLevels(current).length > 0 || prismGlyphs.parseModelLabelInfo(current.name).isOrchestrator);
+  const supportsSlider = model=>modelLevels(model).length>0 || prismGlyphs.parseModelLabelInfo(model.name).isOrchestrator;
+  const showSlider = !!current && flat && prefs.slider && supportsSlider(current);
+  const hasReasoning = rows.some(({model})=>supportsSlider(model));
   // Arrow/Tab from the native trigger should reach visible rows and the slider, including by keyboard alone.
   React.useLayoutEffect(() => {
     if (!flat) return;
     const menu = nativePane?.popup || main.current.closest('[role=menu]');
     if (!menu) return;
     const trigger = nativePane?.trigger || Array.from(document.querySelectorAll('[data-composer-card] button[aria-controls]')).find(b=>b.getAttribute('aria-controls')===menu.id);
-    // DSH normally anchors to the trigger's right edge, which moves as its effort label changes.
-    if(trigger) menu.style.setProperty('--prism-open-trigger-width',trigger.getBoundingClientRect().width+'px');
-    // Match the space above the actual trigger, including after the window is resized.
-    const measure=()=>{
-      if(trigger) menu.style.setProperty('--prism-menu-room',Math.max(1,trigger.getBoundingClientRect().top-22)+'px');
-    };
-    measure();
-    const resize=new ResizeObserver(measure);
-    if(trigger) resize.observe(trigger);
-    window.addEventListener('resize',measure);
     if(nativePane) (main.current.querySelector('input') || main.current.querySelector('button'))?.focus();
     function navigate(event) {
       if (event.target.closest('.ces-set')) return;
@@ -292,37 +382,44 @@ function PrismEffort({directory, available, locked, dismiss, reportFailure, nati
     }
     menu.addEventListener('keydown',navigate,true);
     trigger?.addEventListener('keydown',navigate,true);
-    return () => {resize.disconnect();window.removeEventListener('resize',measure);menu.style.removeProperty('--prism-menu-room');menu.style.removeProperty('--prism-open-trigger-width');
-      menu.removeEventListener('keydown',navigate,true);trigger?.removeEventListener('keydown',navigate,true);};
+    return () => {menu.removeEventListener('keydown',navigate,true);trigger?.removeEventListener('keydown',navigate,true);};
   },[flat,nativePane]);
   if (!flat) return null;
-  async function select(selection, close) {
+  async function select(selection) {
     if (locked || data.pending) return;
     setProblem('');
     try {
       const result = await directory.select(selection);
       if (result && !result.ok) throw Error(result.error?.message || '模型选择失败');
-      if (close) dismiss?.();
     } catch(error) { if(reportFailure) reportFailure(error.message);else setProblem(error.message); }
   }
   return h('section',{className:'prism-models','data-testid':'model-selector-panel','data-prism-has-slider':String(showSlider),ref:main},
     h('div',{className:'prism-model-heading',role:'status'},data.status==='loading'?'正在刷新模型列表…':'模型'),
     rows.length>4 && h('input',{className:'prism-model-search',type:'search','aria-label':'搜索模型',placeholder:'搜索模型…',value:filter,onChange:e=>setFilter(e.target.value)}),
-    h('div',{className:'prism-model-rows'},visible.map(({group,model}) => {
-      const active = group.id===route?.provider && model.id===route?.model;
-      const effort = prismMenuEffort(route,group.id,model);
-      const effortName = model.reasoning?.efforts.find(e=>e.id===effort)?.name;
-      return h('button',{type:'button',className:'prism-model-row',role:'menuitemradio','aria-checked':active,'data-selected':String(active),
-        title:[model.name,group.name,typeof model.description==='string' && model.description].filter(Boolean).join(' · '),
-        disabled:locked || !!data.pending,key:JSON.stringify([group.id,model.id]),onClick:()=>active ? dismiss?.() : select({provider:group.id,model:model.id},!prefs.slider || !modelLevels(model).length)},
-        h(PrismModelGlyph,{model,effort,active}),
-        h('span',{className:'prism-model-row-text'},model.name),
-        effortName && h('span',{className:'prism-model-tier','data-effort':effort},effortName),
-        typeof model.badge?.text==='string' && h('small',{className:'prism-model-badge'},model.badge.text),
-        active && h('span',{className:'prism-model-check','aria-hidden':'true'},'✓'));
-    }),!visible.length && h('div',{className:'prism-model-empty',role:'status'},'没有匹配的模型')),
-    problem && !(nativePane && data.error) && h('div',{role:'alert',className:'prism-model-empty'},problem),
-    showSlider && h(PrismReasoningRow,{key:targetRoute.provider+'/'+current.id,model:current,route:pendingHere?data.pending:targetRoute,
-      locked:!pendingHere && (locked || !!data.pending),pending:pendingHere,
-      preview:!selected,onSelect:effort=>select({provider:targetRoute.provider,model:current.id,reasoningEffort:effort},false)}));
+    h('div',{className:'prism-model-body','data-effort-space':hasReasoning && prefs.slider ? 'slider' :
+      hasReasoning && !nativePane && !selected?.model.reasoning ? 'native' : undefined,
+      style:{'--prism-row-count':Math.max(1,visible.length)}},
+      h('div',{className:'prism-model-rows'},visible.map(({group,model}) => {
+        const active = group.id===route?.provider && model.id===route?.model;
+        const effort = prismMenuEffort(route,group.id,model);
+        const effortName = model.reasoning?.efforts.find(e=>e.id===effort)?.name;
+        return h('button',{type:'button',className:'prism-model-row',role:'menuitemradio','aria-checked':active,'data-selected':String(active),
+          title:[model.name,group.name,typeof model.description==='string' && model.description].filter(Boolean).join(' · '),
+          // DSH includes a pending write in "locked". Disabling the focused row would blur and dismiss the host menu.
+          disabled:locked && !data.pending,'aria-disabled':locked || !!data.pending,key:JSON.stringify([group.id,model.id]),
+          onClick:()=>{
+            if(locked || data.pending)return;
+            if(active)dismiss?.();
+            else select({provider:group.id,model:model.id});
+          }},
+          h(PrismModelGlyph,{model,effort,active}),
+          h('span',{className:'prism-model-row-text'},model.name),
+          effortName && h('span',{className:'prism-model-tier','data-effort':effort},effortName),
+          typeof model.badge?.text==='string' && h('small',{className:'prism-model-badge'},model.badge.text),
+          active && h('span',{className:'prism-model-check','aria-hidden':'true'},'✓'));
+      }),!visible.length && h('div',{className:'prism-model-empty',role:'status'},'没有匹配的模型')),
+      showSlider && h(PrismReasoningRow,{key:targetRoute.provider+'/'+current.id,model:current,route:pendingHere?data.pending:targetRoute,
+        locked:!pendingHere && (locked || !!data.pending),pending:pendingHere,
+        preview:!selected,onSelect:effort=>select({provider:targetRoute.provider,model:current.id,reasoningEffort:effort})})),
+    problem && !(nativePane && data.error) && h('div',{role:'alert',className:'prism-model-empty'},problem));
 }

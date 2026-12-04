@@ -1,3 +1,4 @@
+// Modified for Obsidian-Prism4DSH v0.3.5, 2026-12-04. See NOTICE.
 function StudioFrame({hero,children,mainField,sessionList,mainPerch}) {
   const p=usePrefs();
   const [content,setContent]=React.useState(null);
@@ -18,7 +19,7 @@ function StudioFrame({hero,children,mainField,sessionList,mainPerch}) {
     content && h(Mascots,{root:content,mainPerch,options:p}),
     content && h(Field,{root:content,options:p,mainField}));
 }
-function Toolbar({useSession,useProjection,useChat,prismSession,directory,renameTitle,available,readCommandPopup,compactContext,lastSession}) {
+function Toolbar({useSession,useProjection,useChat,prismSession,directory,renameTitle,available,readCommandPopup,compactContext,lastSession,composerMotion}) {
   const p=usePrefs(), reduced=useReduced(), marker=React.useRef(null);
   const [root,setRoot]=React.useState(null),[phase,setPhase]=React.useState(''),[panel,setPanel]=React.useState(null);
   const [lastMode,setMode]=React.useState(()=>localStorage.getItem('dsh-obsidian-prism/workspace-mode')==='chat'?'chat':'code');
@@ -40,6 +41,19 @@ function Toolbar({useSession,useProjection,useChat,prismSession,directory,rename
     const obs=new MutationObserver(read);obs.observe(content,{attributes:true,attributeFilter:['data-content-phase']});read();
     return()=>obs.disconnect();
   },[prismSession]);
+  const moveComposer=p.motion && !reduced && p.theme!=='host';
+  React.useLayoutEffect(()=>{
+    const card=marker.current?.closest('[data-composer-card]');
+    if (!card) return;
+    card.classList.add('surface-composer-card','prism-composer');
+    const content=card.closest('[data-conversation-content]');
+    let detach;
+    if (content?.parentElement?.parentElement?.matches('[data-slot="main.conversation"]')) {
+      if (moveComposer) detach=composerMotion.attach(card,content);
+      else composerMotion.reset();
+    }
+    return ()=>{detach?.();card.classList.remove('surface-composer-card','prism-composer');};
+  },[composerMotion,prismSession,moveComposer]);
   React.useLayoutEffect(()=>enterPrismSession(root,prismSession,lastSession),[root,prismSession,lastSession]);
   React.useLayoutEffect(()=>{
     if (!root) return;
@@ -77,6 +91,7 @@ function ContextVial({useProjection,useSession}){
 }
 function apply(ctx) {
   const lastSession={current:null};
+  const composerMotion=createPrismComposerMotion();
   const mainField=createPrismFieldSurface();
   ctx.effect(()=>()=>mainField.dispose(),'Prism: conversation background');
   const mainPerch={};
@@ -96,7 +111,7 @@ function apply(ctx) {
     modelCommands=commandCtx.commandUi;
     return ()=>{modelCommands=undefined;};
   }));
-  register('conversation.input.left',Toolbar,{inject:id=>({...scope(id),lastSession,compactContext:async()=>{
+  register('conversation.input.left',Toolbar,{inject:id=>({...scope(id),lastSession,composerMotion,compactContext:async()=>{
     const session=ctx.sessions.binding(id)?.session;
     if(!session) throw Error('此会话已关闭');
     const result=await session.command('/compact');

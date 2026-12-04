@@ -1,6 +1,6 @@
 {
   "name": "dsh-obsidian-prism",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Obsidian-Prism4DSH · 黑曜棱镜的 DeepSeek Harness 桌面移植版",
   "type": "module",
   "main": "./src/host.js",

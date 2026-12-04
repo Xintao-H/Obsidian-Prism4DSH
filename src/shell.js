@@ -1,4 +1,4 @@
-// DSH selectors stop here. Rendering and optics are provided by the upstream modules.
+// DSH scene integration, modified 2026-12-04. See NOTICE for the upstream optical renderers.
 const panelEvent = 'dsh-obsidian-prism:open-panel';
 function emitPanel(tab='settings') {window.dispatchEvent(new CustomEvent(panelEvent,{detail:{tab}}));}
 function modeIcon(name,size=15) {
@@ -11,21 +11,35 @@ function modeIcon(name,size=15) {
 }
 // The main DSH panel is replaced when switching sessions. The glyph field belongs to the window.
 function createPrismFieldSurface() {
-  let root=null,panel=null,releaseFrame=0;
+  let root=null,panel=null,releaseFrame=0,lastAppearance,sendWave;
+  const getSendWave=now=>sendWave && now-sendWave.start<810 ? sendWave : null;
+  function sent(button) {
+    const rect=button.getBoundingClientRect(),pane=panel.getBoundingClientRect();
+    sendWave={start:performance.now(),x:Math.min(1,Math.max(0,(rect.left+rect.width/2-pane.left)/pane.width))};
+  }
   const flags={isDestroyed:()=>!root,isDarkTheme:()=>document.documentElement.dataset.agCsTheme==='dark',
     getAmbientIntensity:()=>prefs.ambient/100,getMinFrameGapMs:prismFrameInterval,rippleCore,
     setAttrIfChanged:(el,k,v)=>{if(el.getAttribute(k)!==String(v))el.setAttribute(k,v);}};
   const field=rippleHost.createHomeRippleController({...flags,
-    getSurface:()=>root && {root:panel,mode:root.dataset.contentPhase==='hero'?'home':'conv'},
+    getSendWave,getSurface:()=>root && {root:panel,mode:root.dataset.contentPhase==='hero'?'home':'conv'},
     isAllowed:()=>true,homeGlyphsEnabled:()=>prefs.homeRipple,isTaskActive:()=>['thinking','running'].includes(root?.dataset.prismFieldState),
     isConvAllowed:()=>prefs.convRipple!=='off',getConvLevel:()=>prefs.convRipple,motionReduced:prefersReducedMotion,getAccentTone:()=>prefs.accent});
   const aura=convAura.createConvAuraController({...flags,isHomeRippleEnabled:()=>true,isMotionStandardOrUltra:()=>true,
+    getView:()=>root?.querySelector(':scope > [data-slot="conversation.hero.frame"]'),getPanel:()=>panel,
+    rippleCore:{...rippleCore,mountBrandHorizonGlow:(canvas,options)=>mountPrismHorizon(canvas,options,()=>root,()=>field.getMount()?.aura,getSendWave)},
     getSpectrumMode:()=>prefs.accent!=='follow' ? prefs.accent : ['warm','alabaster'].includes(palette()) ? 'warm' : 'default',
     runGuardedMut:fn=>fn()});
-  function refresh() {field.sync();aura.sync();field.refreshTheme();aura.refreshTheme();}
+  function refresh() {
+    field.sync();aura.sync();
+    const appearance=[palette(),document.documentElement.dataset.agCsTheme,prefs.accent,prefs.ambient,
+      prefs.codeFont,prefs.darkAuraStyle,prefs.darkAura].join('/');
+    if (appearance===lastAppearance) return;
+    lastAppearance=appearance;
+    field.refreshTheme();aura.refreshTheme();
+  }
   function dispose() {
-    cancelAnimationFrame(releaseFrame);releaseFrame=0;root=panel=null;
-    field.unmount();aura.unmount();
+    cancelAnimationFrame(releaseFrame);releaseFrame=0;root=panel=null;lastAppearance=undefined;
+    sendWave=null;field.unmount();aura.unmount();
   }
   function attach(content,host) {
     cancelAnimationFrame(releaseFrame);releaseFrame=0;
@@ -41,7 +55,7 @@ function createPrismFieldSurface() {
       releaseFrame=requestAnimationFrame(dispose);
     };
   }
-  return {field,aura,attach,refresh,dispose};
+  return {field,aura,attach,refresh,dispose,sent};
 }
 function prismInsertedTextCenter(editor,text) {
   const doc=editor.ownerDocument, selection=doc.getSelection();
@@ -139,21 +153,24 @@ function Field({root,options,mainField}) {
     const stopTyping=bindPrismTypingRipples(root,surface.field);
     const observer=new MutationObserver(surface.refresh);observer.observe(root,{attributes:true,attributeFilter:['data-content-phase']});
     function lift(event) {
-      if(root.dataset.contentPhase!=='hero') return;
+      if(['running','thinking'].includes(root.dataset.prismFieldState)) return;
       const card=event.target.closest('[data-composer-card]');
       const send=card?.querySelector('button[class*="_primary"]:not(:disabled)');
       if(!send) return;
       const sending=event.type==='click' ? send.contains(event.target) :
         event.key==='Enter' && !event.shiftKey && !event.isComposing && event.target.closest('[data-composer-input][contenteditable=true]');
-      if(sending) surface.field.triggerLiftoffBurst(card.getBoundingClientRect());
+      if(sending) {
+        surface.sent(send);
+        if(root.dataset.contentPhase==='hero') surface.field.triggerLiftoffBurst(card.getBoundingClientRect());
+      }
     }
     root.addEventListener('keydown',lift,true);root.addEventListener('click',lift,true);
     return ()=>{stopTyping();observer.disconnect();root.removeEventListener('keydown',lift,true);root.removeEventListener('click',lift,true);detach();};
   },[root,panel,enabled,surface]);
   React.useLayoutEffect(()=>{
     if (enabled) surface.refresh();
-  },[surface,enabled,options.convRipple,options.theme,options.ambient,options.accent,options.darkAuraStyle,options.darkAura]);
-  React.useEffect(()=>{if(enabled){if(running)surface.aura.triggerStart();surface.aura.sync();}},[surface,enabled,running]);
+  },[surface,enabled,options.convRipple,options.theme,options.ambient,options.accent,options.codeFont,options.darkAuraStyle,options.darkAura]);
+  React.useLayoutEffect(()=>{if(enabled){if(running)surface.aura.triggerStart();surface.aura.sync();}},[surface,enabled,running]);
   return null;
 }
 function TranscriptMenu({menu,root,close,open,compactContext}) {

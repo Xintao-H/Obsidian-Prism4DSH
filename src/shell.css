@@ -1,4 +1,4 @@
-/* Native DSH surfaces share Antigravity's actual material and palette tokens. */
+/* DSH surface adaptation, modified 2026-12-04. Uses the upstream Obsidian Prism material and palette tokens. */
 html[data-prism-theme]:not([data-prism-theme=host]) body {
   --pr-bg:var(--content);--pr-card:var(--card);--pr-ink:var(--foreground);--pr-muted:var(--muted-foreground);--pr-accent:var(--ag-cs-accent,var(--primary));--pr-edge:var(--border);
   --dsw-alias-bg-base:var(--content)!important;--dsw-alias-bg-layer-1:var(--card)!important;
@@ -32,7 +32,7 @@ html[data-ag-cs-home-ripple="off"] .ag-cs-ripple-host[data-ripple-mode="home"] .
 html[data-prism-theme] [data-prism-field-panel]:not([data-prism-code-view])>[data-prism-code-view] {
   background:transparent!important;position:relative;z-index:1;
 }
-html[data-prism-theme] [data-ag-cs-conv-ripple-host] [data-slot="conversation.header"] header {
+html[data-prism-theme] [data-prism-field-panel] [data-slot="conversation.header"] header {
   position:relative;z-index:1;background:transparent;
 }
 html[data-prism-theme] [data-prism-code-view][data-content-phase="active"] [data-composer-seat] {
@@ -41,6 +41,13 @@ html[data-prism-theme] [data-prism-code-view][data-content-phase="active"] [data
 [data-prism-code-view]>[data-slot="conversation.hero.frame"]{position:relative;z-index:1;height:100%;background:transparent;}
 [data-prism-code-view] [data-conversation-scroll], [data-prism-code-view] [data-composer-seat]{background:transparent;}
 [data-prism-code-view] .ag-cs-conv-aura-host{z-index:0!important;}
+/* The wave starts at the composer's horizon. Its fixed-size texture scales across the pane. */
+[data-prism-field-panel] > .ag-cs-conv-aura-host {z-index:0;pointer-events:none;}
+[data-prism-field-panel] > .ag-cs-conv-aura-host .ag-cs-conv-glow {transform-origin:center bottom;}
+.prism-send-glint {position:absolute;bottom:0;width:min(32%,260px);height:46px;opacity:0;pointer-events:none;transform-origin:50% 100%;background:radial-gradient(ellipse at 50% 100%,#b8eff5 0%,#66d6e18a 32%,transparent 74%);}
+.prism-aura-border {position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;border-radius:inherit;}
+.prism-aura-border[hidden] {display:none;}
+.prism-aura-border > canvas {position:absolute;top:0;left:0;transform-origin:0 0;max-width:none;max-height:none;}
 html[data-ag-cs-style] [data-chat-group-part=response] [data-text-interaction-source]{font:400 14px/1.65 var(--font-sans);color:var(--foreground);}
 html[data-ag-cs-style] [data-chat-group-part=response] :is(h1,h2,h3){letter-spacing:-.015em;font-weight:600;}
 html[data-ag-cs-style] [data-variant=think][data-expanded]{border-left:2px solid var(--ag-cs-thought-rule);border-radius:0;padding-left:12px;color:var(--_tf);}

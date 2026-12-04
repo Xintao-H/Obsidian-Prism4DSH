@@ -1,3 +1,4 @@
+// Modified for Obsidian-Prism4DSH v0.3.5, 2026-12-04. See NOTICE.
 const themes = {
   auto:'随系统 · 黑曜 / 冷晶', obsidian:'深空黑曜', warm:'暖炭玄岩',
   crystal:'白昼冷晶', alabaster:'暖白画册', host:'沿用 DSH 外观'
@@ -6,12 +7,17 @@ const rosters = { 'r:c1,k1+m':'小蟹和紫猫', 'r:w1':'Deepy 鲸鱼', 'r:d1':'
 const prismFrameRates = {60:'60 FPS',120:'120 FPS',180:'180 FPS',native:'原生满帧'};
 const prismAuraStyles = {prism:'极夜琉纱',neon:'幽邃光晕'};
 const prismAuraLevels = {subtle:'静谧',balanced:'均衡',vivid:'绚丽'};
+const prismEdgeRanges={edgeIntensity:[0,1],edgeSpeed:[.8,1.2]};
+function validEdgeValue(key,value) {
+  const range=prismEdgeRanges[key];
+  return !range || (Number.isFinite(value) && value>=range[0] && value<=range[1]);
+}
 const prismRippleLevels = {off:'关闭',subtle:'微光',medium:'标准',full:'鲜明'};
 const prismScrollModes = {inertia:'高速惯性',native:'原生瞬移'};
 const prismCodeFonts = {system:'系统默认',jetbrains:'JetBrains Mono',cascadia:'Cascadia Code',sfmono:'SF Mono / Consolas'};
 const defaults = {theme:'auto', roster:'r:c1,k1+m', vial:true, slider:true, motion:true, fold:true, wallpaper:false, autoTranslate:false,
   thoughtView:'bilingual', accent:'follow', sidebarStudio:false, ambient:100,
-  darkAuraStyle:'prism',darkAura:'balanced',homeRipple:true,convRipple:'subtle',effortMemory:true,
+  darkAuraStyle:'prism',darkAura:'balanced',edgeIntensity:.85,edgeSpeed:1,homeRipple:true,convRipple:'subtle',effortMemory:true,
   smoothCaret:true,compactComposer:true,bottomScroll:'inertia',directMenu:true,codeFont:'system',codeLigatures:false,
   targetFps:'180', rim:true, radius:'standard'};
 const prefKey = 'dsh-obsidian-prism/settings-v1';
@@ -25,7 +31,7 @@ function expandLegacyRipple(saved) {
 try {
   const saved = expandLegacyRipple(JSON.parse(localStorage.getItem(prefKey) || '{}'));
   for (const k of Object.keys(defaults)) {
-    if (typeof saved[k] === typeof defaults[k]) prefs[k] = saved[k];
+    if (typeof saved[k] === typeof defaults[k] && validEdgeValue(k,saved[k])) prefs[k] = saved[k];
   }
   if (!Object.hasOwn(themes,prefs.theme)) prefs.theme = defaults.theme;
   if (!Object.hasOwn(prismFrameRates,prefs.targetFps)) prefs.targetFps = defaults.targetFps;

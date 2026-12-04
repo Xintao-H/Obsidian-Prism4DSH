@@ -1,4 +1,4 @@
-// DSH adaptation of the Obsidian Prism settings center, updated 2026-11-26.
+// DSH adaptation of the Obsidian Prism settings center, updated 2026-12-04.
 const panelThemes = {auto:'自动', host:'跟随当前主题', warm:'Alabaster 暖岩', obsidian:'Obsidian 深空'};
 const panelDaylight = {crystal:'白昼冷晶', alabaster:'暖白画册'};
 const panelAccents = {follow:'跟随模型',cobalt:'钴蓝',iris:'鸢尾紫',amber:'琥珀金',mono:'极简单色'};
@@ -78,7 +78,7 @@ function PrismConfigBackup() {
       for(const [key,def] of Object.entries(defaults)){
         if(!Object.hasOwn(saved,key))continue;
         const val=saved[key];
-        if(typeof val!==typeof def||cfgOptions[key]&&!Object.hasOwn(cfgOptions[key],val)||
+        if(typeof val!==typeof def||!validEdgeValue(key,val)||cfgOptions[key]&&!Object.hasOwn(cfgOptions[key],val)||
           key==='roster'&&!actors.isValidMascotValue(val)||key==='ambient'&&(!Number.isFinite(val)||val<0||val>100))throw Error('配置项格式有误 · '+key);
         patch[key]=val;
       }
@@ -131,6 +131,9 @@ function SettingsPanel({startOpen=false}={}) {
   const segment=(key,title,desc,items,tones=false)=>panelRow(items===panelDaylight?'lightPreset':key,title,desc,h(PanelSegments,{title,items,value:p[key],
     onSelect:v=>setPref(key,key==='ambient'?Number(v):v),tones}));
   const toggle=(key,title,desc)=>panelRow(key,title,desc,h(PrismSwitch,{label:title,value:p[key],onChange:v=>setPref(key,v)}));
+  const edgeRange=(key,title,desc,unit='')=>panelRow(key,title,desc,h('label',{className:'prism-edge-range'},
+    h('input',{type:'range','aria-label':title,min:prismEdgeRanges[key][0],max:prismEdgeRanges[key][1],step:.05,
+      value:p[key],onChange:e=>setPref(key,e.target.valueAsNumber)}),h('output',null,p[key].toFixed(2)+unit)));
   const groupBox=(id,title,rows,extra)=> (group===id||group==='all')&&h('section',{key:id,className:'ag-cs-settings-group','data-ag-cs-group':id},
     h('div',{className:'ag-cs-settings-subhead'},title),rows&&h('div',{className:'ag-cs-settings-card divide-y'},...rows),extra);
   const fullRoster=actors.parseMascotSpec(p.roster)||{};
@@ -138,7 +141,7 @@ function SettingsPanel({startOpen=false}={}) {
   return h('div',{id:'ag-cs-settings-sec',className:'prism-settings-center',ref:section,'data-open':opened?'1':'0'},
     h('button',{type:'button',className:'ag-cs-settings-fold-head','aria-expanded':opened,onClick:fold},
       h('span',{className:'ag-cs-settings-fold-left'},h('span',{className:'ag-cs-settings-brand-mark prism-panel-brand','aria-hidden':'true'}),
-        h('strong',{className:'prism-brand-title'},'Obsidian Prism · 黑曜棱镜'),h('span',{className:'ag-cs-settings-ver'},'v0.3.4')),
+        h('strong',{className:'prism-brand-title'},'Obsidian Prism · 黑曜棱镜'),h('span',{className:'ag-cs-settings-ver'},'v0.3.5')),
       h('span',{className:'ag-cs-settings-fold-right'},h('span',{className:'ag-cs-settings-fold-summary'},paletteName+' · '+(p.motion?'动效开启':'静默')),
         h('span',{className:'ag-cs-settings-fold-chevron','aria-hidden':'true'},h('svg',{width:14,height:14,viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',strokeWidth:1.8,strokeLinecap:'round',strokeLinejoin:'round'},h('path',{d:'M4 6l4 4 4-4'}))))),
     foldState!=='unvisited' && h('div',{className:'ag-cs-settings-fold-body','aria-hidden':!opened},
@@ -161,8 +164,10 @@ function SettingsPanel({startOpen=false}={}) {
           segment('radius','界面圆角风格','统一调节输入框、卡片与弹出面板的几何曲率。',panelRadii),
           segment('ambient','环境氛围光浓度','精细控制背景极光与边缘折射光晕的不透明度比例。',{0:'关闭 (0%)',35:'微光 (35%)',70:'柔和 (70%)',100:'标准 (100%)'}),
           segment('darkAura','深色极光浓度','调节深色对话页底部光晕的亮度与覆盖范围。',prismAuraLevels),
-          toggle('homeRipple','首页字符波纹','在新会话显示字符纹理，点击空白处可激起涟漪。'),
-          segment('convRipple','对话页字符波纹','调节字符底纹和点击涟漪的强度。任务运行时，字符的颜色和深浅会缓慢起伏。',prismRippleLevels),
+          edgeRange('edgeIntensity','极光边框强度','调节任务运行时会话内缘的光带亮度，设为 0 即关闭。'),
+          edgeRange('edgeSpeed','极光边框流速','调节三个亮度波峰沿边缘行进的速度。','×'),
+          toggle('homeRipple','首页字符波纹','打开新会话时显示流光织纹，点击或打字会在字符间激起涟漪。'),
+          segment('convRipple','对话页字符波纹','调节对话页流光织纹与涟漪的强度。发送时，光波穿过字符，抵达四边。',prismRippleLevels),
           segment('targetFps','目标刷新帧率','底部光晕和字符底纹按所选档位刷新。前台静置时，光晕和底纹的起伏会放慢。',prismFrameRates),
           toggle('motion','弹簧与消息动效','启用界面光效、桌宠动画与流式消息反馈。')
         ]),
@@ -192,9 +197,9 @@ function SettingsPanel({startOpen=false}={}) {
           panelRow('file','本机图片或视频','支持 PNG、JPEG、WebP、AVIF、GIF、MP4 和 WebM。',h(PrismWallpaperFile))
         ]),
         groupBox('about','配置与关于',null,h(React.Fragment,null,h('div',{className:'ag-cs-about-box'},
-          h('div',{className:'ag-cs-about-repo-info'},h('strong',null,'Obsidian-Prism4DSH'),h('span',{className:'ag-cs-repo-chip'},'DSH v0.3.4')),
+          h('div',{className:'ag-cs-about-repo-info'},h('strong',null,'Obsidian-Prism4DSH'),h('span',{className:'ag-cs-repo-chip'},'DSH v0.3.5')),
           h('a',{href:'https://github.com/RMvdesi/obsidian-prism',target:'_blank',rel:'noreferrer'},'RMvdesi / Obsidian Prism',' ↗'),
-          h('details',null,h('summary',null,'版本与开源许可'),h('p',{className:'ag-cs-about-disclaimer'},'原作者为 RMvdesi 与 Obsidian Prism 上游贡献者。DSH 社区独立移植，更新于 2026-11-26。以 v1.0.8-beta.2 为基础，极光与波纹核心取自 v1.0.8-beta.3（41cc481）。GPL-3.0-only。完整署名见 NOTICE 与 THIRD_PARTY_NOTICES.md。'))),
+          h('details',null,h('summary',null,'版本与开源许可'),h('p',{className:'ag-cs-about-disclaimer'},'原作者为 RMvdesi 与 Obsidian Prism 上游贡献者。DSH 社区独立移植，更新于 2026-12-04。以 v1.0.8-beta.2 为基础，极光与波纹核心取自 v1.0.8-beta.3（41cc481）。GPL-3.0-only。完整署名见 NOTICE 与 THIRD_PARTY_NOTICES.md。'))),
           h(PrismConfigBackup)))
       )),h('div',{ref:stageMount,className:'prism-stage-mount'})));
 }

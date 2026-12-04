@@ -1,3 +1,4 @@
+// Modified for Obsidian-Prism4DSH v0.3.5, 2026-12-04. Upstream sources and licenses are listed in NOTICE.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
@@ -14,6 +15,26 @@ for (const [name, file, globalExport] of [
   ['prismCrystalEngine','model-crystal'], ['prismGlyphs','model-glyphs'], ['prismTavern','octopath-stage-webgl'],
 ]) {
   let source = await read('vendor/' + file + '.js');
+  if (file === 'dual-mascot-rig') {
+    // Commit each landing in the rig's own coordinates so walking and dragging resume there.
+    const anchor = '      triggerObstacle(moverId, obstacleId, forcedAction = null) {';
+    if (source.split(anchor).length !== 2) throw Error('Review the DSH mascot landing hook.');
+    source = source.replace(anchor, `      landBesideModelMenu(landings) {
+        const moved = new Set();
+        for (const {id, center} of landings) {
+          const base = getTowerRoot(id);
+          if (!base || base.dragging || moved.has(base)) continue;
+          moved.add(base);
+          const dir = center >= getEntWorldCx(base) ? 1 : -1;
+          resetActorTransient(base);
+          base.y = 0;
+          setEntWorldCx(base, center);
+          if (isMiniEnt(base)) base.dir = dir;
+        }
+        if (moved.size) { syncAllStackedFollowers(); renderAllFrames(); }
+      },
+` + anchor);
+  }
   if (file === 'ripple-core') {
     // Both the GPU and 2D renderer consume this glyph buffer (glyph, opacity, wave mix, prism hue).
     const hooks = [
@@ -28,6 +49,13 @@ for (const [name, file, globalExport] of [
       // A continuous scene clock bypasses the upstream 40 ms cache for the alpha buffer.
       ['const seconds = still ? 0 : now / 1000;', 'const sceneMs = palette?.sceneMs ?? now;\n        const seconds = still ? 0 : sceneMs / 1000;'],
       ['const needIdleRefresh =', '$& palette?.sceneMs !== undefined ||'],
+      ['const glow = new Float32Array(cells);', '$&\n    let weave;'],
+      ['const eff = prepareEffective(palette || {}, seconds, still);', `weave ??= createPrismGlyphWeave(columns, rows);
+        palette ??= {};
+        weave.frame(palette, still ? 0 : now);
+        const eff = prepareEffective(palette, seconds, still);`],
+      ['data[at + 3] = 0;\n              continue;', 'data[at + 3] = 0;\n              weave.shade(data, cell, 0);\n              continue;'],
+      ['data[at + 3] = packed;', '$&\n            weave.shade(data, cell, here);'],
       // Spread glyph changes over each changeRate interval instead of flipping the whole pane at once.
       ['const glyphs = new Uint8Array(cells);', '$&\n    const glyphOffsets = new Uint8Array(cells);'],
       ['patch[cell] = patchClear(x, y);','$&\n        glyphOffsets[cell] = Math.floor(hash(column + 11, row + 5) * 32);'],
@@ -98,7 +126,7 @@ for (const [name, file, globalExport] of [
       ['d?.querySelector?.(\'[data-has-browser-hole="true"],[data-has-drawer-browser-hole="true"]\')','hasNestedHole(d)'],
       ['    function unmountRipple() {', '$&\n      holeObserver?.disconnect(); holeObserver = undefined; nestedHole = null;'],
       ['    function syncRipple() {', '$&\n      nestedHole = null;'],
-      ['    getMinFrameGapMs,','    isTaskActive = () => false,\n    getSurface,\n    homeGlyphsEnabled = () => true,'],
+      ['    getMinFrameGapMs,','    isTaskActive = () => false,\n    getSurface, getSendWave,\n    homeGlyphsEnabled = () => true,'],
       ['function resolveTarget() {', `$&
       if (getSurface) {
         const target = getSurface();
@@ -115,14 +143,11 @@ for (const [name, file, globalExport] of [
       ['const pal = buildPal(tok, auraState, now, amb, sp, state.mode, state.convLevel);', `const sceneMs = sceneTime(now, moving);
           const pal = buildPal(tok, auraState, sceneMs, amb, sp, state.mode, state.convLevel);
           pal.sceneMs = sceneMs;
+          pal.sendWave = getSendWave?.(now);
           if (pal.conv && !still) applyBreath(pal, now, isTaskActive());`],
       ['state.glow?.draw?.(now,', 'state.glow?.draw?.(sceneMs,'],
-      // Keep the home gradient's GPU resources when the same panel changes to a conversation.
-      ['          try { state.glow?.dispose?.(); } catch {}\n          state.glow = null;\n          state.glowCanvas?.remove?.();\n          state.glowCanvas = null;',
-        '          setVis(state.glowCanvas, false);'],
-      ['          mountGlow(0, 0);\n        }\n        gZero = false;',
-        "          mountGlow(0, 0);\n          if (state.width > 0 && state.height > 0) syncG(state.width, state.height);\n        } else setVis(state.glowCanvas, state.glow?.mode !== 'none');\n        gZero = false;"],
-      ['if (hasSz(state.glowCanvas)) {', "if (state.mode === 'home' && hasSz(state.glowCanvas)) {"],
+      // The DSH horizon owns one renderer across home and conversation, independently of glyph visibility.
+      ['} else if (!state.glowCanvas) {','} else if (!getSurface && !state.glowCanvas) {'],
       ['state.field.draw(now, pal, still);','if (state.mode !== "home" || homeGlyphsEnabled()) $&'],
       ['state.onPress = (ev) => {','$&\n        if (state.mode === "home" && !homeGlyphsEnabled()) return;'],
       ['state.onMove = (ev) => {','$&\n        if (state.mode === "home" && !homeGlyphsEnabled()) return;'],
@@ -147,6 +172,14 @@ for (const [name, file, globalExport] of [
     source = source.replace(oldCadence,'').replace(oldThrottle,'        forceImmediateDraw = false;')
       .replace(oldSchedule,'        wake(false);');
     const hooks = [
+      ['    getSpectrumMode,','    getSpectrumMode, getView, getPanel,'],
+      ['    function findConvAuraView() {','$&\n      if (getView) return getView();'],
+      ['const seatParent = convView ? convView.parentElement || convView : null;', 'const seatParent = getPanel();'],
+      // The DSH horizon keeps its backing across sessions. Its observer measures the new pane before paint.
+      ['          const switchedPane = convAura.convView !== convView;\n', ''],
+      ['const canDeferRelayout = !switchedPane &&', 'const canDeferRelayout ='],
+      ["['height', '32%']", "['height', '100%']"],
+      ['M.round(parentH * CONV_AURA_HEIGHT_RATIO)','M.round(parentH)'],
       ['let lastGpuDrawAt = 0;', 'const frameDue = createPrismFrameGate();\n      const sceneTime = createPrismAmbientClock();'],
       ['const allowLivingFlow = isMotionStandardOrUltra() && !isP();', `$&
         if (allowLivingFlow && drawnOnce && !forceImmediateDraw && !frameDue(now)) { wake(false); return; }`],
@@ -156,7 +189,9 @@ for (const [name, file, globalExport] of [
         'computeConvAuraOptics(phase, state.phaseAt, phase === "idle" ? sceneMs : now, dark, state.wasRunning, OPTICS_BUF, da);'],
       ['invokeConvGlowDraw(state.glow, now, dark, st, o, ambient, spectrum);',
         'invokeConvGlowDraw(state.glow, sceneMs, dark, st, o, ambient, spectrum);'],
-      ['glow.draw(now, dark, opt.strength, extra);','extra.dark = dark;\n        extra.strength = opt.strength;\n        glow.draw(now, extra);'],
+      ['const extra = DRAW_EXTRA_BUF;', '$&\n      extra.dark = dark; extra.strength = opt.strength;'],
+      ['glow.draw(now, dark, opt.strength, extra);','glow.draw(now, extra);'],
+      ['glow.drawStaticSnapshot(now, dark, opt.strength, extra);','glow.drawStaticSnapshot(now, extra);'],
       ['const still = !allowLivingFlow || settleIdleSleep;', 'const still = !allowLivingFlow;'],
       ['if (isDestroyed() || !allowLivingFlow || settleIdleSleep)', 'if (isDestroyed() || !allowLivingFlow)'],
       ['opt.strength = opt.surge = opt.speed = 0;\n          state.lastOptics = opt;\n          return enterAuraSleep();',
@@ -178,7 +213,7 @@ for (const [name, file, globalExport] of [
   vendors.push('const ' + name + ' = ((globalThis) => { const module = {exports:{}};\n' + source +
     '\nreturn ' + (globalExport ? 'globalThis.' + globalExport : 'module.exports') + '; })(Object.create(window));');
 }
-const files = ['state','frame-clock','conversation','shell','studio-home','chat-space','inspector','outline-rail','controls','composer','model-menu','panel-stage','panel','client'];
+const files = ['state','frame-clock','glyph-weave','aurora-border','horizon','conversation','shell','studio-home','chat-space','inspector','outline-rail','controls','composer','pet-hop','model-menu','panel-stage','panel','client'];
 const modules = await Promise.all(files.map(k => read('src/' + k + '.js')));
 const css = [
   (await read('vendor/style.css')).replaceAll('.theme-light','.prism-light-body').replaceAll('.agy-user-bubble)', '.agy-user-bubble,[data-message-bubble])')
@@ -188,7 +223,7 @@ const css = [
   (await read('vendor/sidebar-studio.css')).replaceAll('html[data-theme="light"]','html[data-ag-cs-theme="light"]'),
   ...await Promise.all(['prism','shell','studio-home','chat-space','inspector','outline-rail','composer','model-menu','panel'].map(k=>read('src/'+k+'.css'))),
 ].join('\n');
-const bundle = ['// Independent DSH adaptation, modified 2026-11-26. Upstream Obsidian Prism by RMvdesi and contributors. GPL-3.0-only. See NOTICE and THIRD_PARTY_NOTICES.md.',
+const bundle = ['// Independent DSH adaptation, modified 2026-12-04. Upstream Obsidian Prism by RMvdesi and contributors. GPL-3.0-only. See NOTICE and THIRD_PARTY_NOTICES.md.',
   'window.__ModuleLoader__.load({id:"dsh-obsidian-prism",factory(require){',
   'const React=require("react"), h=React.createElement, {createPortal}=require("react-dom");',
   'const sheet=' + JSON.stringify(css) + ';', ...vendors, ...modules,

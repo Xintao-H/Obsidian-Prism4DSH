@@ -1,3 +1,4 @@
+// Modified for Obsidian-Prism4DSH v0.3.5, 2026-12-04. See NOTICE.
 function PrismWaterColumn({pressure,running,reduced,theme,accent}) {
   const ratio = progress(pressure);
   const canvas = React.useRef(null), api = React.useRef(null), state = React.useRef({});
@@ -88,7 +89,10 @@ function Vial({pressure,running,reduced,theme}) {
       className:'prism-context-popover'},open && h(PrismWaterColumn,{pressure,running,reduced,theme,accent})),document.body));
 }
 
+const prismMascotRigs=new WeakMap();
+
 function disposePrismMascots(perch) {
+  if (perch.host) prismMascotRigs.delete(perch.host);
   perch.rig?.dispose();
   perch.host?.remove();
   perch.rig=null;
@@ -125,7 +129,8 @@ function Mascots({root,mainPerch,options}) {
       }
       const running=root.dataset.prismRunning==='true',hasError=root.dataset.prismError==='true';
       const session=root.dataset.conversationSession;
-      const shown=!!card.querySelector('button[aria-expanded="true"]');
+      const expanded=card.querySelector('button[aria-expanded="true"]');
+      const shown=!!expanded && !expanded.closest('[data-slot="conversation.input.model"]');
       perch.host.toggleAttribute('data-prism-peeking',shown);
       rig.setState({mascot:prefs.roster,streaming:running,hasError,camp:readCamp(),yieldMode:shown?'peek':'none',
         reducedMotion:!prefs.motion || prefersReducedMotion()});
@@ -163,6 +168,7 @@ function Mascots({root,mainPerch,options}) {
         perch.host.setAttribute('data-prism-placing','');
         perch.rig=actors.mountDualMascotStage(perch.host,{mascot:prefs.roster,camp:readCamp()||'deepseek',
           reducedMotion:!prefs.motion || prefersReducedMotion(),streaming:root.dataset.prismRunning==='true',hasError:root.dataset.prismError==='true'});
+        prismMascotRigs.set(perch.host,perch.rig);
         // Commit the rig's initial coordinates before enabling its walking transition.
         perch.host.getBoundingClientRect();
         perch.host.removeAttribute('data-prism-placing');
